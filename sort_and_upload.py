@@ -79,14 +79,19 @@ def compatible_keys(camelot_key):
     mode = camelot_key[-1]
     return [f"{(hour - 1) % 12 or 12}{mode}", f"{camelot_key}", f"{(hour + 1) % 12 or 12}{mode}"]
 
+
+# Use 'playlists' subdirectory
+PLAYLISTS_DIR = "playlists"
+os.makedirs(PLAYLISTS_DIR, exist_ok=True)
+
 # CLI arg handling
 if len(sys.argv) < 2:
     print("Usage: python sort_and_upload.py <csv_file>")
     sys.exit(1)
 
-input_csv = sys.argv[1]
+input_csv = os.path.join(PLAYLISTS_DIR, sys.argv[1])
 base_name = os.path.splitext(os.path.basename(input_csv))[0]
-output_csv = f"{base_name}_annotated.csv"
+output_csv = os.path.join(PLAYLISTS_DIR, f"{base_name}_annotated.csv")
 
 # Load CSV
 with open(input_csv, newline='', encoding='utf-8') as f:

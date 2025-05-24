@@ -141,9 +141,7 @@ def search_song_on_songbpm(driver, title, artist):
     bpm, key = extract_best_match_bpm_key(driver, title, artist)
 
     print(f"✅ Found → BPM: {bpm}, Key: {key}")
-    wait_time = random.uniform(8, 15)
-    print(f"⏳ Waiting {wait_time:.1f} seconds before next search...")
-    time.sleep(wait_time)
+
     return bpm, key
 
 
@@ -151,25 +149,50 @@ def search_song_on_songbpm(driver, title, artist):
 session = load_or_create_session()
 playlist = session.playlist(TIDAL_PLAYLIST_ID)
 print(f"Loaded playlist: {playlist.name}")
-OUTPUT_CSV = f"{playlist.name.replace(' ', '_')}.csv"
+
+# Ensure 'playlists' directory exists
+PLAYLISTS_DIR = "playlists"
+os.makedirs(PLAYLISTS_DIR, exist_ok=True)
+
+OUTPUT_CSV = os.path.join(PLAYLISTS_DIR, f"{playlist.name.replace(' ', '_')}.csv")
 
 # Browser setup
 driver = get_silent_chrome_driver()
 driver.get("https://songbpm.com")
 accept_cookies(driver)
 
-# Collect and write data
-with open(OUTPUT_CSV, mode="w", newline='', encoding="utf-8") as file:
-    writer = csv.writer(file)
-    writer.writerow(["Title", "Artist", "Album", "BPM", "Key", "Track ID"])
+# Load existing track IDs if CSV already exists
+existing_ids = set()
+if os.path.exists(OUTPUT_CSV):
+    with open(OUTPUT_CSV, newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            if "Track ID" in row and row["Track ID"].isdigit():
+                existing_ids.add(int(row["Track ID"]))
 
-    for track in playlist.tracks():
+# Open CSV in append mode if exists, else write header
+file_exists = os.path.isfile(OUTPUT_CSV)
+with open(OUTPUT_CSV, mode="a" if file_exists else "w", newline='', encoding="utf-8") as file:
+    writer = csv.writer(file)
+    if not file_exists:
+        writer.writerow(["Title", "Artist", "Album", "BPM", "Key", "Track ID"])
+
+    tracks = list(playlist.tracks())
+    total_tracks = len(tracks)
+
+    for idx, track in enumerate(tracks, 1):
         track_id = track.id
+        if track_id in existing_ids:
+            print(f"⏭️  Skipping already processed: {track.name}")
+            continue
+
         title = track.name
         artist_names = [artist.name for artist in track.artists]
         artist = ", ".join(artist_names)
         album = track.album.name
-        print(f"Processing track: {title} by {artist}")
+
+        percent = (idx / total_tracks) * 100
+        print(f"Processing track: {title} by {artist} [{percent:.1f}%]")
 
         if not artist_names or not title or not album:
             print(f"Skipping track '{title}' due to missing metadata.")
@@ -177,33 +200,13 @@ with open(OUTPUT_CSV, mode="w", newline='', encoding="utf-8") as file:
 
         bpm, key = search_song_on_songbpm(driver, title, artist)
         writer.writerow([title, artist, album, bpm, key, track_id])
-        print(f"Added to CSV: {title} by {artist} | BPM: {bpm}, Key: {key}")
+
+        if idx < total_tracks:
+            wait_time = random.uniform(8, 15)
+            print(f"⏳ Waiting {wait_time:.1f} seconds before next search...")
+            time.sleep(wait_time)
+
 
 driver.quit()
 print(f"CSV file successfully created: {OUTPUT_CSV}")
 
-# # Optional: Sorting & creating new playlist
-# do_sort = input("🔁 Create sorted TIDAL playlist? (y/n): ").strip().lower()
-# if do_sort == 'y':
-#     with open(OUTPUT_CSV, newline='', encoding="utf-8") as infile:
-#         reader = csv.DictReader(infile)
-#         sorted_tracks = sorted(reader, key=lambda row: (
-#             int(row["BPM"]) if row["BPM"].isdigit() else 0,
-#             row["Key"] or ""
-#         ))
-
-#     sorted_name = playlist.name + "_sorted"
-#     new_playlist = session.user.create_playlist(sorted_name, "Sorted by BPM and Key")
-
-#     for row in sorted_tracks:
-#         search_query = f"{row['Title']} {row['Artist']}"
-#         search_results = session.search("tracks", search_query)
-#         if search_results.tracks:
-#             best_match = search_results.tracks[0]
-#             new_playlist.add([best_match.id])
-#             print(f"🎶 Added: {row['Title']} by {row['Artist']}")
-#         else:
-#             print(f"❌ Not found on TIDAL: {search_query}")
-#     print(f"✅ Created new sorted playlist: {sorted_name}")
-# else:
-#     print("ℹ️ Skipped creating sorted playlist.")
