@@ -141,7 +141,7 @@ def search_song_on_songbpm(driver, title, artist):
     bpm, key = extract_best_match_bpm_key(driver, title, artist)
 
     print(f"✅ Found → BPM: {bpm}, Key: {key}")
-    wait_time = random.uniform(8, 20)
+    wait_time = random.uniform(8, 15)
     print(f"⏳ Waiting {wait_time:.1f} seconds before next search...")
     time.sleep(wait_time)
     return bpm, key

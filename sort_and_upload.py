@@ -1,24 +1,49 @@
-import tidalapi
-import os
-import pickle
 import csv
 import sys
+import os
+import pickle
+import tidalapi
 import re
 from difflib import SequenceMatcher
 
-# --- CLI ARGUMENT HANDLING ---
-if len(sys.argv) < 2 or not os.path.isfile(sys.argv[1]):
-    print("❌ Please provide a valid CSV filename as argument.")
-    print("Usage: python sort_and_upload.py tidal_playlist_export_<name>.csv")
-    sys.exit(1)
-
-csv_file = sys.argv[1]
-base_name = os.path.splitext(os.path.basename(csv_file))[0]
-playlist_base = base_name.replace("tidal_playlist_export_", "")
-sorted_name = playlist_base + "_sorted"
-
 # --- TIDAL Auth ---
 SESSION_FILE = "tidal_session.pkl"
+
+# Placeholder; will be updated after fetching playlist name
+OUTPUT_CSV = "tidal_playlist_export.csv"
+
+
+# --- Camelot Conversion & Key Compatibility ---
+# --- Camelot Key Mapping (full) ---
+camelot_map = {
+    # Major
+    "C": "8B", "B#": "8B",
+    "C#": "3B", "Db": "3B", "C♯": "3B", "D♭": "3B",
+    "D": "10B",
+    "D#": "5B", "Eb": "5B", "D♯": "5B", "E♭": "5B",
+    "E": "12B", "Fb": "12B",
+    "F": "7B", "E#": "7B",
+    "F#": "2B", "Gb": "2B", "F♯": "2B", "G♭": "2B",
+    "G": "9B",
+    "G#": "4B", "Ab": "4B", "G♯": "4B", "A♭": "4B",
+    "A": "11B",
+    "A#": "6B", "Bb": "6B", "A♯": "6B", "B♭": "6B",
+    "B": "1B", "Cb": "1B",
+    # Minor
+    "Am": "8A",
+    "A#m": "3A", "Bbm": "3A", "A♯m": "3A", "B♭m": "3A",
+    "Bm": "10A",
+    "Cm": "5A",
+    "C#m": "12A", "Dbm": "12A", "C♯m": "12A", "D♭m": "12A",
+    "Dm": "7A",
+    "D#m": "2A", "Ebm": "2A", "D♯m": "2A", "E♭m": "2A",
+    "Em": "9A",
+    "Fm": "4A",
+    "F#m": "11A", "Gbm": "11A", "F♯m": "11A", "G♭m": "11A",
+    "Gm": "6A",
+    "G#m": "1A", "Abm": "1A", "G♯m": "1A", "A♭m": "1A"
+}
+
 
 def load_or_create_session():
     session = tidalapi.Session()
@@ -39,33 +64,86 @@ def load_or_create_session():
     print("✅ Session saved.")
     return session
 
-# --- SORT & UPLOAD ---
-do_sort = input("🔁 Create new sorted TIDAL playlist with this CSV? (y/n): ").strip().lower()
-if do_sort != 'y':
-    print("ℹ️ Skipped creating sorted playlist.")
-    sys.exit(0)
+# Reverse mapping
+camelot_to_key = {}
+for key, camelot in camelot_map.items():
+    if camelot not in camelot_to_key:
+        camelot_to_key[camelot] = key
+
+def key_to_camelot(key):
+    return camelot_map.get(key.strip(), None)
+
+def compatible_keys(camelot_key):
+    # Return keys with +1/-1 hour or same hour, same mode
+    if not re.match(r"^(\d{1,2})(A|B)$", camelot_key):
+        return []
+    hour = int(camelot_key[:-1])
+    mode = camelot_key[-1]
+    return [f"{(hour - 1) % 12 or 12}{mode}", f"{camelot_key}", f"{(hour + 1) % 12 or 12}{mode}"]
+
+# CLI arg handling
+if len(sys.argv) < 2:
+    print("Usage: python sort_and_upload.py <csv_file>")
+    sys.exit(1)
+
+input_csv = sys.argv[1]
+base_name = os.path.splitext(os.path.basename(input_csv))[0]
+output_csv = f"{base_name}_annotated.csv"
+
+# Load CSV
+with open(input_csv, newline='', encoding='utf-8') as f:
+    reader = list(csv.DictReader(f))
+    fieldnames = reader[0].keys()
+
+    # Sort based on BPM and Camelot
+    sorted_rows = sorted(reader, key=lambda row: (
+        int(row["BPM"]) if row["BPM"].isdigit() else 0,
+        key_to_camelot(row["Key"]) or ""
+    ))
+
+    # Annotate with transition suggestions
+    annotated_rows = []
+    for i, row in enumerate(sorted_rows):
+        annotated_rows.append(row)
+        if i + 1 < len(sorted_rows):
+            k1 = key_to_camelot(sorted_rows[i]["Key"])
+            k2 = key_to_camelot(sorted_rows[i+1]["Key"])
+            if k1 and k2 and k2 not in compatible_keys(k1):
+                options = compatible_keys(k1)
+                fallback = camelot_to_key.get(options[1], "?")
+                annotated_rows.append({field: "" for field in fieldnames} | {
+                    "Title": f"***  Key mismatch: {sorted_rows[i]['Key']} → {sorted_rows[i+1]['Key']} – try transition via {options[1]} ({fallback})"
+                })
+
+# Save output
+with open(output_csv, mode='w', newline='', encoding='utf-8') as f:
+    writer = csv.DictWriter(f, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(annotated_rows)
+
+print(f"✅ Annotated CSV created: {output_csv}")
+
+# Optional upload to TIDAL
+confirm = input("🔁 Create new sorted TIDAL playlist with this CSV? (y/n): ").strip().lower()
 
 session = load_or_create_session()
 
-# Load and sort tracks
-with open(csv_file, newline='', encoding="utf-8") as infile:
-    reader = csv.DictReader(infile)
-    sorted_tracks = sorted(reader, key=lambda row: (
-        int(row["BPM"]) if row["BPM"].isdigit() else 0,
-        row["Key"] or ""
-    ))
+if confirm == 'y':
+    playlist_name = os.path.splitext(os.path.basename(input_csv))[0] + "_sorted"
+    new_playlist = session.user.create_playlist(playlist_name, "Auto-sorted by BPM and Key")
+    print(f"📀 Created new playlist: {playlist_name}")
 
-# Create new playlist
-new_playlist = session.user.create_playlist(sorted_name, "Sorted by BPM and Key")
-print(f"📀 Created new playlist: {sorted_name}")
-
-# Add tracks to the playlist
-for row in sorted_tracks:
-    track_id = row["Track ID"]
-    if track_id:
-        new_playlist.add([int(track_id)])
-        print(f"🎶 Added: {row['Title']} by {row['Artist']}")
-    else:
-        print(f"❌ Not found on TIDAL: {row['Title']} by {row['Artist']} (Track ID: {track_id})")
-
-print(f"✅ Finished uploading sorted playlist: {sorted_name}")
+    for row in sorted_rows:
+        if not row.get("Track ID") or row.get("Title", "").lstrip().startswith("*"):
+            continue
+        if not row.get("Track ID", "").isdigit():
+            continue
+        try:
+            track_id = int(row["Track ID"])
+            new_playlist.add([track_id])
+            print(f"✅ Added: {row['Title']}")
+        except Exception as e:
+            print(f"❌ Failed to add {row['Title']}: {e}")
+    print(f"🎧 Finished populating playlist: {playlist_name}")
+else:
+    print("ℹ️ Skipped playlist creation.")
