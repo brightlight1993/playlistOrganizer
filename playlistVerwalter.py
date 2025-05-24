@@ -11,7 +11,9 @@ from selenium.common.exceptions import NoSuchElementException, TimeoutException
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
+from difflib import SequenceMatcher
 import time
+import random
 
 # --- CONFIG ---
 TIDAL_PLAYLIST_ID = "28bd9401-1901-41de-a6bb-cc53c071ea8f"
@@ -65,27 +67,77 @@ def accept_cookies(driver):
     except Exception as e:
         print(f"⚠️ Could not click cookie banner: {e}")
 
+def extract_best_match_bpm_key(driver, title, artist):
+    from difflib import SequenceMatcher
+
+    try:
+        cards = WebDriverWait(driver, 15).until(
+            EC.presence_of_all_elements_located((By.CLASS_NAME, "bg-card"))
+        )
+
+        best_card = None
+        best_score = 0
+
+        for card in cards:
+            try:
+                link = card.find_element(By.TAG_NAME, "a")
+                href = link.get_attribute("href")
+                if not href or "/@" not in href:
+                    continue  # Skip ad or malformed cards
+
+                found_artist = card.find_element(By.XPATH, ".//p[contains(@class, 'uppercase')]").text.strip()
+                found_title = card.find_element(By.XPATH, ".//p[contains(@class, 'text-lg')]").text.strip()
+
+                # Fuzzy match
+                artist_ratio = SequenceMatcher(None, artist.lower(), found_artist.lower()).ratio()
+                title_ratio = SequenceMatcher(None, title.lower(), found_title.lower()).ratio()
+                combined_score = (artist_ratio + title_ratio) / 2
+
+                if combined_score > best_score:
+                    best_score = combined_score
+                    best_card = card
+
+            except Exception:
+                continue
+
+        if not best_card or best_score < 0.5:
+            print(f"⚠️ No good match found (best score: {best_score:.2f})")
+            return input("🎚️ BPM (manual): "), input("🎼 Key (manual): ")
+
+        bpm = best_card.find_element(By.XPATH, ".//span[.='BPM']/following-sibling::span").text.strip()
+        key = best_card.find_element(By.XPATH, ".//span[.='Key']/following-sibling::span").text.strip()
+
+        print(f"✅ Match found (score: {best_score:.2f}): {found_title} – {found_artist}")
+        return bpm, key
+
+    except Exception as e:
+        print(f"⚠️ Unexpected error in extraction: {e}")
+        return input("🎚️ BPM (manual): "), input("🎼 Key (manual): ")
+
+
 def search_song_on_songbpm(driver, title, artist):
     query = f"{title} {artist}"
-    print(f"\n🔍 Searching: {query}")
+    print(f"🔍 Searching: {query}")
 
     driver.execute_script("window.scrollTo(0, 0);")
 
     search_input = WebDriverWait(driver, 15).until(
         EC.element_to_be_clickable((By.NAME, "query"))
     )
-
-    ActionChains(driver).move_to_element(search_input).click().perform()
     search_input.clear()
     search_input.send_keys(query)
     search_input.send_keys(Keys.RETURN)
 
-    print("👉 Result page updated. Please read BPM & Key, then return here.")
+    time.sleep(2)  # kurz warten, bis Ergebnisse geladen sind
+    bpm, key = extract_best_match_bpm_key(driver, title, artist)
 
-    bpm = input("🎚️  Enter BPM: ")
-    key = input("🎼  Enter musical key: ")
-
+    print(f"✅ Found → BPM: {bpm}, Key: {key}")
+    # Nach dem Abruf der BPM/Key-Daten
+    wait_time = random.uniform(10, 20)
+    print(f"⏳ Waiting {wait_time:.1f} seconds before next search...")
+    time.sleep(wait_time)
     return bpm, key
+
 
 # Usage:
 session = load_or_create_session()
