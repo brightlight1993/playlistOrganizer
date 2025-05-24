@@ -14,7 +14,6 @@ OUTPUT_CSV = "tidal_playlist_export.csv"
 
 
 # --- Camelot Conversion & Key Compatibility ---
-# --- Camelot Key Mapping (full) ---
 camelot_map = {
     # Major
     "C": "8B", "B#": "8B",
@@ -74,7 +73,6 @@ def key_to_camelot(key):
     return camelot_map.get(key.strip(), None)
 
 def compatible_keys(camelot_key):
-    # Return keys with +1/-1 hour or same hour, same mode
     if not re.match(r"^(\d{1,2})(A|B)$", camelot_key):
         return []
     hour = int(camelot_key[:-1])
@@ -103,17 +101,34 @@ with open(input_csv, newline='', encoding='utf-8') as f:
 
     # Annotate with transition suggestions
     annotated_rows = []
-    for i, row in enumerate(sorted_rows):
+    i = 0
+    while i < len(sorted_rows):
+        row = sorted_rows[i]
         annotated_rows.append(row)
+
         if i + 1 < len(sorted_rows):
             k1 = key_to_camelot(sorted_rows[i]["Key"])
-            k2 = key_to_camelot(sorted_rows[i+1]["Key"])
+            k2 = key_to_camelot(sorted_rows[i + 1]["Key"])
             if k1 and k2 and k2 not in compatible_keys(k1):
                 options = compatible_keys(k1)
                 fallback = camelot_to_key.get(options[1], "?")
-                annotated_rows.append({field: "" for field in fieldnames} | {
-                    "Title": f"***  Key mismatch: {sorted_rows[i]['Key']} → {sorted_rows[i+1]['Key']} – try transition via {options[1]} ({fallback})"
-                })
+
+                # Try swapping next 1-3 songs
+                fixed = False
+                for offset in range(2, min(5, len(sorted_rows) - i)):
+                    alt_row = sorted_rows[i + offset]
+                    alt_key = key_to_camelot(alt_row["Key"])
+                    if alt_key and alt_key in compatible_keys(k1):
+                        sorted_rows[i + 1], sorted_rows[i + offset] = sorted_rows[i + offset], sorted_rows[i + 1]
+                        fixed = True
+                        break
+
+                if not fixed:
+                    annotated_rows.append({field: "" for field in fieldnames} | {
+                        "Title": f"***  Key mismatch: {sorted_rows[i]['Key']} → {sorted_rows[i+1]['Key']} – try transition via {options[1]} ({fallback})"
+                    })
+
+        i += 1
 
 # Save output
 with open(output_csv, mode='w', newline='', encoding='utf-8') as f:
