@@ -151,7 +151,7 @@ def search_song_on_songbpm(driver, title, artist):
 session = load_or_create_session()
 playlist = session.playlist(TIDAL_PLAYLIST_ID)
 print(f"Loaded playlist: {playlist.name}")
-OUTPUT_CSV = f"tidal_playlist_export_{playlist.name.replace(' ', '_')}.csv"
+OUTPUT_CSV = f"{playlist.name.replace(' ', '_')}.csv"
 
 # Browser setup
 driver = get_silent_chrome_driver()
@@ -161,9 +161,10 @@ accept_cookies(driver)
 # Collect and write data
 with open(OUTPUT_CSV, mode="w", newline='', encoding="utf-8") as file:
     writer = csv.writer(file)
-    writer.writerow(["Title", "Artist", "Album", "BPM", "Key"])
+    writer.writerow(["Title", "Artist", "Album", "BPM", "Key", "Track ID"])
 
     for track in playlist.tracks():
+        track_id = track.id
         title = track.name
         artist_names = [artist.name for artist in track.artists]
         artist = ", ".join(artist_names)
@@ -175,7 +176,7 @@ with open(OUTPUT_CSV, mode="w", newline='', encoding="utf-8") as file:
             continue
 
         bpm, key = search_song_on_songbpm(driver, title, artist)
-        writer.writerow([title, artist, album, bpm, key])
+        writer.writerow([title, artist, album, bpm, key, track_id])
         print(f"Added to CSV: {title} by {artist} | BPM: {bpm}, Key: {key}")
 
 driver.quit()
