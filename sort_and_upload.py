@@ -5,6 +5,7 @@ import pickle
 import tidalapi
 import re
 from difflib import SequenceMatcher
+from datetime import datetime
 
 # --- TIDAL Auth ---
 SESSION_FILE = "tidal_session.pkl"
@@ -135,6 +136,14 @@ with open(input_csv, newline='', encoding='utf-8') as f:
 
         i += 1
 
+# check if output CSV already exists and if is equal to the annotated rows
+if os.path.exists(output_csv):
+    with open(output_csv, newline='', encoding='utf-8') as f:
+        existing_rows = list(csv.DictReader(f))
+        if existing_rows == annotated_rows:
+            print("ℹ️ No changes detected, skipping output.")
+            sys.exit(0)
+
 # Save output
 with open(output_csv, mode='w', newline='', encoding='utf-8') as f:
     writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -149,10 +158,16 @@ confirm = input("🔁 Create new sorted TIDAL playlist with this CSV? (y/n): ").
 session = load_or_create_session()
 
 if confirm == 'y':
-    playlist_name = os.path.splitext(os.path.basename(input_csv))[0] + "_sorted"
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    playlist_name = f"{os.path.splitext(os.path.basename(input_csv))[0]}_sorted_{timestamp}"
     new_playlist = session.user.create_playlist(playlist_name, "Auto-sorted by BPM and Key")
     print(f"📀 Created new playlist: {playlist_name}")
 
+    total_tracks = sum(
+        1 for row in sorted_rows
+        if row.get("Track ID") and row.get("Track ID", "").isdigit() and not row.get("Title", "").lstrip().startswith("*")
+    )
+    added = 0
     for row in sorted_rows:
         if not row.get("Track ID") or row.get("Title", "").lstrip().startswith("*"):
             continue
@@ -161,7 +176,9 @@ if confirm == 'y':
         try:
             track_id = int(row["Track ID"])
             new_playlist.add([track_id])
-            print(f"✅ Added: {row['Title']}")
+            added += 1
+            percent = (added / total_tracks) * 100
+            print(f"✅ Added: {row['Title']} ({percent:.1f}%)")
         except Exception as e:
             print(f"❌ Failed to add {row['Title']}: {e}")
     print(f"🎧 Finished populating playlist: {playlist_name}")
