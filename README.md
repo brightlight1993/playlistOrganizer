@@ -18,8 +18,8 @@ First you need to install the requirements:
 Then you can build the executables with PyInstaller. Make sure you have PyInstaller installed:
 
 Build an executable in windows from playlistOrganizer.py...   
-`pyinstaller --onefile playlistOrganizer.py --distpath dist`   
+`pyinstaller --onefile --icon=icon.ico playlistOrganizer.py --distpath dist`   
 
 Build executable sortAndUpload.exe from sort_and_upload.py...   
-`pyinstaller --onefile sort_and_upload.py --distpath dist --name sortAndUpload`
+`pyinstaller --onefile --icon=icon.ico sort_and_upload.py --distpath dist --name sortAndUpload`
 
