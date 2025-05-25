@@ -2,6 +2,7 @@ import os
 import pickle
 import csv
 import sys
+import subprocess
 import time
 import random
 import re
@@ -136,3 +137,22 @@ if songbpmIsOpen:
 print("All tracks processed and written to CSV. [100.0%]")
 print(f"CSV file successfully created: {OUTPUT_CSV}")
 
+# ask user if they want to upload the playlist to TIDAL
+confirm = input("🔁 Create new sorted TIDAL playlist with this CSV? (y/n): ").strip().lower()
+if confirm == 'y':
+    #call sort_and_upload.py with f"{playlist_name.replace(' ', '_')}.csv"
+    playlist_file_name = os.path.basename(OUTPUT_CSV)
+    print(f"📁 Playlist file: {playlist_file_name}")
+    sort_and_upload_script = "sort_and_upload.py"
+    #change to the directory where this script is located
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    #sort_and_upload_script = os.path.join(script_dir, sort_and_upload_script)
+    print(f"📥 Uploading playlist to TIDAL using script: {sort_and_upload_script}")
+    subprocess.run(
+        ["python", sort_and_upload_script, playlist_file_name],
+        cwd=script_dir
+    )
+else:
+    print("ℹ️ Playlist creation skipped. You can upload the CSV manually to TIDAL if desired. To do so use the command: python sort_and_upload.py {playlist_file_name}")
+    sys.exit(0)
+    
