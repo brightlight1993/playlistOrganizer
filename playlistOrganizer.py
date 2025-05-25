@@ -25,6 +25,7 @@ service = ""
 keep_running = True
 
 while keep_running:
+    playlist_name = ""
     playlist_input = ""  # Reset input for each iteration
 
     if len(sys.argv) > 1:
@@ -62,7 +63,6 @@ while keep_running:
     #     "Id": track_id
     # })
     playlist = []
-    playlist_name = ""
 
     if service == "tidal":
         playlist = fetch_tidal_playlist(playlist_input)
@@ -79,7 +79,13 @@ while keep_running:
     songbpmIsOpen = False 
 
     # Ensure 'playlists' directory exists
-    PLAYLISTS_DIR = "playlists"
+    if getattr(sys, 'frozen', False):
+        # If running as a PyInstaller bundle
+        BASEDIR = os.path.dirname(sys.executable)
+    else:
+        BASEDIR = os.path.dirname(os.path.abspath(__file__))
+
+    PLAYLISTS_DIR = os.path.join(BASEDIR, "playlists")
     os.makedirs(PLAYLISTS_DIR, exist_ok=True)
 
     OUTPUT_CSV = os.path.join(PLAYLISTS_DIR, f"{playlist_name.replace(' ', '_')}.csv")
@@ -160,31 +166,35 @@ while keep_running:
     confirm = input("🔁 Create new sorted TIDAL playlist with this CSV? (y/n): ").strip().lower()
     if confirm == 'y':
         #call sort_and_upload.py with f"{playlist_name.replace(' ', '_')}.csv"
-        playlist_file_name = os.path.basename(OUTPUT_CSV)
+        playlist_file_name = f"{playlist_name.replace(' ', '_')}.csv"
         print(f"📁 Playlist file: {playlist_file_name}")
         sort_and_upload_script = "sort_and_upload.py"
         #change to the directory where this script is located
-        script_dir = os.path.dirname(os.path.abspath(__file__))
+        if getattr(sys, 'frozen', False):
+            # If running as a PyInstaller bundle
+            BASEDIR = os.path.dirname(sys.executable)
+        else:
+            BASEDIR = os.path.dirname(os.path.abspath(__file__))
 
+        script_dir = BASEDIR
+        sort_and_upload_exe = "sortAndUpload.exe"
+        #check if sortAndUpload.exe exists in the same directory as this script
+        if os.path.exists(sort_and_upload_exe):
+            print(f"📥 Uploading playlist to TIDAL using executable: {sort_and_upload_exe}")
+            subprocess.run(
+                [sort_and_upload_exe, playlist_file_name],
+                cwd=script_dir
+            )
         # Check if sort_and_upload.py exists in the same directory as this script
-        if os.path.exists(sort_and_upload_script):
+        elif os.path.exists(sort_and_upload_script):
             print(f"📥 Uploading playlist to TIDAL using script: {sort_and_upload_script}")
             subprocess.run(
                 ["python", sort_and_upload_script, playlist_file_name],
                 cwd=script_dir
             )
         else:
-            sort_and_upload_exe = "sortAndUpload.exe"
-            #check if sortAndUpload.exe exists in the same directory as this script
-            if os.path.exists(sort_and_upload_exe):
-                print(f"📥 Uploading playlist to TIDAL using executable: {sort_and_upload_exe}")
-                subprocess.run(
-                    [sort_and_upload_exe, playlist_file_name],
-                    cwd=script_dir
-                )
-            else:
-                print("❌ sort_and_upload.py or sortAndUpload.exe not found in the current directory.")
-                sys.exit(1)
+            print("❌ sort_and_upload.py or sortAndUpload.exe not found in the current directory.")
+            sys.exit(1)
     else:
         print("ℹ️ Playlist creation skipped. You can upload the CSV manually to TIDAL if desired. To do so use the command: sortAndUpload.exe {playlist_file_name}")
         

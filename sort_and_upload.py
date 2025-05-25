@@ -82,7 +82,13 @@ def compatible_keys(camelot_key):
 
 
 # Use 'playlists' subdirectory
-PLAYLISTS_DIR = "playlists"
+if getattr(sys, 'frozen', False):
+    # If running as a PyInstaller bundle
+    BASEDIR = os.path.dirname(sys.executable)
+else:
+    BASEDIR = os.path.dirname(os.path.abspath(__file__))
+
+PLAYLISTS_DIR = os.path.join(BASEDIR, "playlists")
 os.makedirs(PLAYLISTS_DIR, exist_ok=True)
 
 # CLI arg handling
