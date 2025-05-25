@@ -1,21 +1,21 @@
-import tidalapi
 import os
 import pickle
 import csv
 import sys
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.common.exceptions import NoSuchElementException, TimeoutException
-from selenium.webdriver.common.action_chains import ActionChains
-from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.chrome.options import Options
-from difflib import SequenceMatcher
 import time
 import random
 import re
+
+# import functions from tidalconnector.py
+from tidalconnector import load_or_create_session
+from tidalconnector import fetch_tidal_playlist
+from tidalconnector import search_song_on_tidal
+
+from spotifyconnector import fetch_spotify_playlist
+
+from songbpmconnector import init_songbpm
+from songbpmconnector import close_songbpm
+from songbpmconnector import search_song_on_songbpm
 
 # --- CLI ARGUMENT HANDLING ---
 if len(sys.argv) < 2 or not re.search(r"[a-f0-9\-]{36}", sys.argv[1]):
@@ -25,145 +25,58 @@ if len(sys.argv) < 2 or not re.search(r"[a-f0-9\-]{36}", sys.argv[1]):
 
 # Extract playlist ID from argument
 playlist_input = sys.argv[1]
+service = ""
+# tidal or spotify
+if "tidal.com" in playlist_input:
+    service = "tidal"
+elif "spotify.com" in playlist_input:
+    service = "spotify"
+else:
+    print("❌ Unsupported service. Please provide a TIDAL or Spotify playlist link.")
+    sys.exit(1)
+
 match = re.search(r"([a-f0-9\-]{36})", playlist_input)
 TIDAL_PLAYLIST_ID = match.group(1)
 
-# --- TIDAL Auth ---
-SESSION_FILE = "tidal_session.pkl"
 
 # Placeholder; will be updated after fetching playlist name
 OUTPUT_CSV = "tidal_playlist_export.csv"
 
-
-def load_or_create_session():
-    session = tidalapi.Session()
-    if os.path.exists(SESSION_FILE):
-        try:
-            with open(SESSION_FILE, "rb") as f:
-                session = pickle.load(f)
-            if session.check_login():
-                print("✅ Reused saved TIDAL session.")
-                return session
-        except Exception as e:
-            print(f"⚠️ Could not reuse session: {e}")
-
-    print("🔑 No saved session found or session expired – logging in...")
-    session.login_oauth_simple()
-    with open(SESSION_FILE, "wb") as f:
-        pickle.dump(session, f)
-    print("✅ Session saved.")
-    return session
-
-
-def get_silent_chrome_driver():
-    chrome_options = Options()
-    chrome_options.add_experimental_option("excludeSwitches", ["enable-logging"])
-    chrome_options.add_argument("--disable-logging")
-    chrome_options.add_argument("--log-level=3")
-    chrome_options.add_argument("--disable-gpu")
-    chrome_options.add_argument("--start-maximized")
-    service = Service()
-    return webdriver.Chrome(service=service, options=chrome_options)
-
-
-def accept_cookies(driver):
-    try:
-        accept_button = WebDriverWait(driver, 12).until(
-            EC.element_to_be_clickable((
-                By.XPATH,
-                "//button[contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'accept') or contains(translate(text(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'agree')]"
-            ))
-        )
-        accept_button.click()
-        print("🍪 Cookie banner automatically accepted.")
-    except (NoSuchElementException, TimeoutException):
-        print("✅ No cookie banner detected.")
-    except Exception as e:
-        print(f"⚠️ Could not click cookie banner: {e}")
-
-
-def extract_best_match_bpm_key(driver, title, artist):
-    try:
-        cards = WebDriverWait(driver, 15).until(
-            EC.presence_of_all_elements_located((By.CLASS_NAME, "bg-card"))
-        )
-        best_card = None
-        best_score = 0
-
-        for card in cards:
-            try:
-                link = card.find_element(By.TAG_NAME, "a")
-                href = link.get_attribute("href")
-                if not href or "/@" not in href:
-                    continue
-
-                found_artist = card.find_element(By.XPATH, ".//p[contains(@class, 'uppercase')]").text.strip()
-                found_title = card.find_element(By.XPATH, ".//p[contains(@class, 'text-lg')]").text.strip()
-
-                artist_ratio = SequenceMatcher(None, artist.lower(), found_artist.lower()).ratio()
-                title_ratio = SequenceMatcher(None, title.lower(), found_title.lower()).ratio()
-                combined_score = (artist_ratio + title_ratio) / 2
-
-                if combined_score > best_score:
-                    best_score = combined_score
-                    best_card = card
-            except Exception:
-                continue
-
-        if not best_card or best_score < 0.5:
-            print(f"⚠️ No good match found (best score: {best_score:.2f})", flush=True)
-            bpm = input("🎚️ BPM (manual): ")
-            key = input("🎼 Key (manual): ")
-            return bpm, key
-
-        bpm = best_card.find_element(By.XPATH, ".//span[.='BPM']/following-sibling::span").text.strip()
-        key = best_card.find_element(By.XPATH, ".//span[.='Key']/following-sibling::span").text.strip()
-        print(f"✅ Match found (score: {best_score:.2f}): {found_title} – {found_artist}")
-        return bpm, key
-
-    except Exception as e:
-        print(f"⚠️ Unexpected error in extraction: {e}", flush=True)
-        bpm = input("🎚️ BPM (manual): ")
-        key = input("🎼 Key (manual): ")
-        return bpm, key
-
-
-def search_song_on_songbpm(driver, title, artist):
-    query = f"{title} {artist}"
-    print(f"🔍 Searching: {query}")
-
-    driver.execute_script("window.scrollTo(0, 0);")
-
-    search_input = WebDriverWait(driver, 15).until(
-        EC.element_to_be_clickable((By.NAME, "query"))
-    )
-    search_input.clear()
-    search_input.send_keys(query)
-    search_input.send_keys(Keys.RETURN)
-
-    time.sleep(2)
-    bpm, key = extract_best_match_bpm_key(driver, title, artist)
-
-    print(f"✅ Found → BPM: {bpm}, Key: {key}")
-
-    return bpm, key
-
-
 # Main Execution
-session = load_or_create_session()
-playlist = session.playlist(TIDAL_PLAYLIST_ID)
-print(f"Loaded playlist: {playlist.name}")
+#session = load_or_create_session()
+#playlist = session.playlist(TIDAL_PLAYLIST_ID)
+
+# playlist json  
+# tracks_data.append({
+#     "Title": title,
+#     "Artist": artist,
+#     "Album": album,
+#     "BPM": "",
+#     "Key": "",
+#     "Id": track_id
+# })
+playlist = []
+playlist_name = ""
+
+if service == "tidal":
+    playlist = fetch_tidal_playlist(playlist_input)
+    playlist_name = playlist.get("playlist_name", "TIDAL Playlist")
+elif service == "spotify":
+    playlist = fetch_spotify_playlist(playlist_input)
+    playlist_name = playlist.get("playlist_name", "Spotify Playlist")
+if not playlist:
+    print("❌ Could not fetch playlist data.")
+    sys.exit(1)
+
+print(f"Loaded playlist: {playlist_name} with {len(playlist['tracks'])} tracks.")
+
+songbpmIsOpen = False 
 
 # Ensure 'playlists' directory exists
 PLAYLISTS_DIR = "playlists"
 os.makedirs(PLAYLISTS_DIR, exist_ok=True)
 
-OUTPUT_CSV = os.path.join(PLAYLISTS_DIR, f"{playlist.name.replace(' ', '_')}.csv")
-
-# Browser setup
-driver = get_silent_chrome_driver()
-driver.get("https://songbpm.com")
-accept_cookies(driver)
+OUTPUT_CSV = os.path.join(PLAYLISTS_DIR, f"{playlist_name.replace(' ', '_')}.csv")
 
 # Load existing track IDs if CSV already exists
 existing_ids = set()
@@ -181,36 +94,59 @@ with open(OUTPUT_CSV, mode="a" if file_exists else "w", newline='', encoding="ut
     if not file_exists:
         writer.writerow(["Title", "Artist", "Album", "BPM", "Key", "Track ID"])
 
-    tracks = list(playlist.tracks())
+    tracks = playlist["tracks"]
     total_tracks = len(tracks)
 
     for idx, track in enumerate(tracks, 1):
-        track_id = track.id
+        title = track["Title"]
+        artist = track["Artist"]
+        album = track["Album"]
+        track_id = track["Id"]
+
+        # Print percentage of previous track, as long-running step follows
+        if idx > 1:
+            percent = ((idx - 1) / total_tracks) * 100
+        else:
+            percent = 0
+        print(f"Processing track: {title} by {artist} [{percent:.1f}%]")
+        
+        if 0 == track_id:
+            track_id = search_song_on_tidal( track["Title"], track["Artist"])
+            if 0 == track_id:
+                print(f"❌ Could not find track ID for {track['Title']} by {track['Artist']}. Skipping...")
+                continue
+            track["Id"] = track_id
+
         if track_id in existing_ids:
-            print(f"⏭️  Skipping already processed: {track.name}")
+            print(f"⏭️  Skipping already processed: {track["Title"]} by {track["Artist"]} (ID: {track_id})")
             continue
 
-        title = track.name
-        artist_names = [artist.name for artist in track.artists]
-        artist = ", ".join(artist_names)
-        album = track.album.name
+        if not songbpmIsOpen:
+            songbpmIsOpen = init_songbpm()
+            if not songbpmIsOpen:
+                print("❌ Could not initialize SongBPM. Exiting...")
+                sys.exit(1)
 
-        percent = (idx / total_tracks) * 100
-        print(f"Processing track: {title} by {artist} [{percent:.1f}%]")
 
-        if not artist_names or not title or not album:
+
+        if not artist or not title or not album:
             print(f"Skipping track '{title}' due to missing metadata.")
             continue
 
-        bpm, key = search_song_on_songbpm(driver, title, artist)
+        # exchange if bpm and key source is a different service like https://getsongbpm.com/api
+        bpm, key = search_song_on_songbpm( title, artist)
+
         writer.writerow([title, artist, album, bpm, key, track_id])
 
         if idx < total_tracks:
-            wait_time = random.uniform(8, 15)
+            wait_time = random.uniform(8, 11)
             print(f"⏳ Waiting {wait_time:.1f} seconds before next search...")
             time.sleep(wait_time)
 
+if songbpmIsOpen:
+    print("🔒 Closing SongBPM...")
+    close_songbpm()  # Close SongBPM connection
 
-driver.quit()
+print("All tracks processed and written to CSV. [100.0%]")
 print(f"CSV file successfully created: {OUTPUT_CSV}")
 
