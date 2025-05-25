@@ -165,18 +165,32 @@ while keep_running:
         sort_and_upload_script = "sort_and_upload.py"
         #change to the directory where this script is located
         script_dir = os.path.dirname(os.path.abspath(__file__))
-        #sort_and_upload_script = os.path.join(script_dir, sort_and_upload_script)
-        print(f"📥 Uploading playlist to TIDAL using script: {sort_and_upload_script}")
-        subprocess.run(
-            ["python", sort_and_upload_script, playlist_file_name],
-            cwd=script_dir
-        )
+
+        # Check if sort_and_upload.py exists in the same directory as this script
+        if os.path.exists(sort_and_upload_script):
+            print(f"📥 Uploading playlist to TIDAL using script: {sort_and_upload_script}")
+            subprocess.run(
+                ["python", sort_and_upload_script, playlist_file_name],
+                cwd=script_dir
+            )
+        else:
+            sort_and_upload_exe = "sortAndUpload.exe"
+            #check if sortAndUpload.exe exists in the same directory as this script
+            if os.path.exists(sort_and_upload_exe):
+                print(f"📥 Uploading playlist to TIDAL using executable: {sort_and_upload_exe}")
+                subprocess.run(
+                    [sort_and_upload_exe, playlist_file_name],
+                    cwd=script_dir
+                )
+            else:
+                print("❌ sort_and_upload.py or sortAndUpload.exe not found in the current directory.")
+                sys.exit(1)
     else:
-        print("ℹ️ Playlist creation skipped. You can upload the CSV manually to TIDAL if desired. To do so use the command: python sort_and_upload.py {playlist_file_name}")
+        print("ℹ️ Playlist creation skipped. You can upload the CSV manually to TIDAL if desired. To do so use the command: sortAndUpload.exe {playlist_file_name}")
         
     # start again 
-    if keep_running:
-        print("🔄 Restarting playlist creation process...")
+    # if keep_running:
+    #     print("🔄 Restarting playlist creation process...")
     
 
     
