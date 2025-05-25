@@ -18,141 +18,165 @@ from songbpmconnector import init_songbpm
 from songbpmconnector import close_songbpm
 from songbpmconnector import search_song_on_songbpm
 
-# Extract playlist ID from argument
-playlist_input = sys.argv[1]
+# Extract playlist ID from argument if provided, else prompt user
+playlist_input = ""
 service = ""
-# tidal or spotify
-if "tidal.com" in playlist_input:
-    service = "tidal"
-elif "spotify.com" in playlist_input:
-    service = "spotify"
-else:
-    print("❌ Unsupported service. Please provide a TIDAL or Spotify playlist link.")
-    sys.exit(1)
 
-# Placeholder; will be updated after fetching playlist name
-OUTPUT_CSV = "tidal_playlist_export.csv"
+keep_running = True
 
-# playlist json  
-# tracks_data.append({
-#     "Title": title,
-#     "Artist": artist,
-#     "Album": album,
-#     "BPM": "",
-#     "Key": "",
-#     "Id": track_id
-# })
-playlist = []
-playlist_name = ""
+while keep_running:
+    playlist_input = ""  # Reset input for each iteration
 
-if service == "tidal":
-    playlist = fetch_tidal_playlist(playlist_input)
-    playlist_name = playlist.get("playlist_name", "TIDAL Playlist")
-elif service == "spotify":
-    playlist = fetch_spotify_playlist(playlist_input)
-    playlist_name = playlist.get("playlist_name", "Spotify Playlist")
-if not playlist:
-    print("❌ Could not fetch playlist data.")
-    sys.exit(1)
+    if len(sys.argv) > 1:
+        # If an argument is provided, use it as the playlist input
+        playlist_input = sys.argv[1].strip()
+        keep_running = False  # Exit loop after processing argument
+    else:
+        while not playlist_input:
+            print("\nPlease provide a TIDAL or Spotify playlist link 🔗 or type 'quit' to exit.")
+            playlist_input = input("").strip()
+            if "quit" in playlist_input.lower() or "exit" in playlist_input.lower() or "stop" in playlist_input.lower() :
+                print("Exiting... Goodbye! 👋\n")
+                keep_running = False 
+                sys.exit(0)
 
-print(f"Loaded playlist: {playlist_name} with {len(playlist['tracks'])} tracks.")
+    # tidal or spotify
+    if "tidal.com" in playlist_input:
+        service = "tidal"
+    elif "spotify.com" in playlist_input:
+        service = "spotify"
+    else:
+        print("❌ Unsupported service. Please provide a TIDAL or Spotify playlist link.")
+        sys.exit(1)
 
-songbpmIsOpen = False 
+    # Placeholder; will be updated after fetching playlist name
+    OUTPUT_CSV = "tidal_playlist_export.csv"
 
-# Ensure 'playlists' directory exists
-PLAYLISTS_DIR = "playlists"
-os.makedirs(PLAYLISTS_DIR, exist_ok=True)
+    # playlist json  
+    # tracks_data.append({
+    #     "Title": title,
+    #     "Artist": artist,
+    #     "Album": album,
+    #     "BPM": "",
+    #     "Key": "",
+    #     "Id": track_id
+    # })
+    playlist = []
+    playlist_name = ""
 
-OUTPUT_CSV = os.path.join(PLAYLISTS_DIR, f"{playlist_name.replace(' ', '_')}.csv")
+    if service == "tidal":
+        playlist = fetch_tidal_playlist(playlist_input)
+        playlist_name = playlist.get("playlist_name", "TIDAL Playlist")
+    elif service == "spotify":
+        playlist = fetch_spotify_playlist(playlist_input)
+        playlist_name = playlist.get("playlist_name", "Spotify Playlist")
+    if not playlist:
+        print("❌ Could not fetch playlist data.")
+        sys.exit(1)
 
-# Load existing track IDs if CSV already exists
-existing_ids = set()
-if os.path.exists(OUTPUT_CSV):
-    with open(OUTPUT_CSV, newline='', encoding='utf-8') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            if "Track ID" in row and row["Track ID"].isdigit():
-                existing_ids.add(int(row["Track ID"]))
+    print(f"Loaded playlist: {playlist_name} with {len(playlist['tracks'])} tracks.")
 
-# Open CSV in append mode if exists, else write header
-file_exists = os.path.isfile(OUTPUT_CSV)
-with open(OUTPUT_CSV, mode="a" if file_exists else "w", newline='', encoding="utf-8") as file:
-    writer = csv.writer(file)
-    if not file_exists:
-        writer.writerow(["Title", "Artist", "Album", "BPM", "Key", "Track ID"])
+    songbpmIsOpen = False 
 
-    tracks = playlist["tracks"]
-    total_tracks = len(tracks)
+    # Ensure 'playlists' directory exists
+    PLAYLISTS_DIR = "playlists"
+    os.makedirs(PLAYLISTS_DIR, exist_ok=True)
 
-    for idx, track in enumerate(tracks, 1):
-        title = track["Title"]
-        artist = track["Artist"]
-        album = track["Album"]
-        track_id = track["Id"]
+    OUTPUT_CSV = os.path.join(PLAYLISTS_DIR, f"{playlist_name.replace(' ', '_')}.csv")
 
-        # Print percentage of previous track, as long-running step follows
-        if idx > 1:
-            percent = ((idx - 1) / total_tracks) * 100
-        else:
-            percent = 0
-        print(f"Processing track: {title} by {artist} [{percent:.1f}%]")
-        
-        if 0 == track_id:
-            track_id = search_song_on_tidal( title, artist)
+    # Load existing track IDs if CSV already exists
+    existing_ids = set()
+    if os.path.exists(OUTPUT_CSV):
+        with open(OUTPUT_CSV, newline='', encoding='utf-8') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                if "Track ID" in row and row["Track ID"].isdigit():
+                    existing_ids.add(int(row["Track ID"]))
+
+    # Open CSV in append mode if exists, else write header
+    file_exists = os.path.isfile(OUTPUT_CSV)
+    with open(OUTPUT_CSV, mode="a" if file_exists else "w", newline='', encoding="utf-8") as file:
+        writer = csv.writer(file)
+        if not file_exists:
+            writer.writerow(["Title", "Artist", "Album", "BPM", "Key", "Track ID"])
+
+        tracks = playlist["tracks"]
+        total_tracks = len(tracks)
+
+        for idx, track in enumerate(tracks, 1):
+            title = track["Title"]
+            artist = track["Artist"]
+            album = track["Album"]
+            track_id = track["Id"]
+
+            # Print percentage of previous track, as long-running step follows
+            if idx > 1:
+                percent = ((idx - 1) / total_tracks) * 100
+            else:
+                percent = 0
+            print(f"Processing track: {title} by {artist} [{percent:.1f}%]")
+            
             if 0 == track_id:
-                print(f"❌ Could not find track ID for {track['Title']} by {track['Artist']}. Skipping...")
+                track_id = search_song_on_tidal( title, artist)
+                if 0 == track_id:
+                    print(f"❌ Could not find track ID for {track['Title']} by {track['Artist']}. Skipping...")
+                    continue
+                track["Id"] = track_id
+
+            if track_id in existing_ids:
+                print(f"⏭️  Skipping already processed: {track["Title"]} by {track["Artist"]} (ID: {track_id})")
                 continue
-            track["Id"] = track_id
 
-        if track_id in existing_ids:
-            print(f"⏭️  Skipping already processed: {track["Title"]} by {track["Artist"]} (ID: {track_id})")
-            continue
-
-        if not songbpmIsOpen:
-            songbpmIsOpen = init_songbpm()
             if not songbpmIsOpen:
-                print("❌ Could not initialize SongBPM. Exiting...")
-                sys.exit(1)
+                songbpmIsOpen = init_songbpm()
+                if not songbpmIsOpen:
+                    print("❌ Could not initialize SongBPM. Exiting...")
+                    sys.exit(1)
 
 
 
-        if not artist or not title or not album:
-            print(f"Skipping track '{title}' due to missing metadata.")
-            continue
+            if not artist or not title or not album:
+                print(f"Skipping track '{title}' due to missing metadata.")
+                continue
 
-        # exchange if bpm and key source is a different service like https://getsongbpm.com/api
-        bpm, key = search_song_on_songbpm( title, artist)
+            # exchange if bpm and key source is a different service like https://getsongbpm.com/api
+            bpm, key = search_song_on_songbpm( title, artist)
 
-        writer.writerow([title, artist, album, bpm, key, track_id])
+            writer.writerow([title, artist, album, bpm, key, track_id])
 
-        if idx < total_tracks:
-            wait_time = random.uniform(8, 11)
-            print(f"⏳ Waiting {wait_time:.1f} seconds before next search...")
-            time.sleep(wait_time)
+            if idx < total_tracks:
+                wait_time = random.uniform(8, 11)
+                print(f"⏳ Waiting {wait_time:.1f} seconds before next search...")
+                time.sleep(wait_time)
 
-if songbpmIsOpen:
-    print("🔒 Closing SongBPM...")
-    close_songbpm()  # Close SongBPM connection
+    if songbpmIsOpen:
+        print("🔒 Closing SongBPM...")
+        close_songbpm()  # Close SongBPM connection
 
-print("All tracks processed and written to CSV. [100.0%]")
-print(f"CSV file successfully created: {OUTPUT_CSV}")
+    print("All tracks processed and written to CSV. [100.0%]")
+    print(f"CSV file successfully created: {OUTPUT_CSV}")
 
-# ask user if they want to upload the playlist to TIDAL
-confirm = input("🔁 Create new sorted TIDAL playlist with this CSV? (y/n): ").strip().lower()
-if confirm == 'y':
-    #call sort_and_upload.py with f"{playlist_name.replace(' ', '_')}.csv"
-    playlist_file_name = os.path.basename(OUTPUT_CSV)
-    print(f"📁 Playlist file: {playlist_file_name}")
-    sort_and_upload_script = "sort_and_upload.py"
-    #change to the directory where this script is located
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    #sort_and_upload_script = os.path.join(script_dir, sort_and_upload_script)
-    print(f"📥 Uploading playlist to TIDAL using script: {sort_and_upload_script}")
-    subprocess.run(
-        ["python", sort_and_upload_script, playlist_file_name],
-        cwd=script_dir
-    )
-else:
-    print("ℹ️ Playlist creation skipped. You can upload the CSV manually to TIDAL if desired. To do so use the command: python sort_and_upload.py {playlist_file_name}")
-    sys.exit(0)
+    # ask user if they want to upload the playlist to TIDAL
+    confirm = input("🔁 Create new sorted TIDAL playlist with this CSV? (y/n): ").strip().lower()
+    if confirm == 'y':
+        #call sort_and_upload.py with f"{playlist_name.replace(' ', '_')}.csv"
+        playlist_file_name = os.path.basename(OUTPUT_CSV)
+        print(f"📁 Playlist file: {playlist_file_name}")
+        sort_and_upload_script = "sort_and_upload.py"
+        #change to the directory where this script is located
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        #sort_and_upload_script = os.path.join(script_dir, sort_and_upload_script)
+        print(f"📥 Uploading playlist to TIDAL using script: {sort_and_upload_script}")
+        subprocess.run(
+            ["python", sort_and_upload_script, playlist_file_name],
+            cwd=script_dir
+        )
+    else:
+        print("ℹ️ Playlist creation skipped. You can upload the CSV manually to TIDAL if desired. To do so use the command: python sort_and_upload.py {playlist_file_name}")
+        
+    # start again 
+    if keep_running:
+        print("🔄 Restarting playlist creation process...")
+    
+
     
