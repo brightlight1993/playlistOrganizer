@@ -111,8 +111,10 @@ def extract_best_match_bpm_key(driver, title, artist):
                 continue
 
         if not best_card or best_score < 0.5:
-            print(f"⚠️ No good match found (best score: {best_score:.2f})")
-            return input("🎚️ BPM (manual): "), input("🎼 Key (manual): ")
+            print(f"⚠️ No good match found (best score: {best_score:.2f})", flush=True)
+            bpm = input("🎚️ BPM (manual): ")
+            key = input("🎼 Key (manual): ")
+            return bpm, key
 
         bpm = best_card.find_element(By.XPATH, ".//span[.='BPM']/following-sibling::span").text.strip()
         key = best_card.find_element(By.XPATH, ".//span[.='Key']/following-sibling::span").text.strip()
@@ -120,8 +122,10 @@ def extract_best_match_bpm_key(driver, title, artist):
         return bpm, key
 
     except Exception as e:
-        print(f"⚠️ Unexpected error in extraction: {e}")
-        return input("🎚️ BPM (manual): "), input("🎼 Key (manual): ")
+        print(f"⚠️ Unexpected error in extraction: {e}", flush=True)
+        bpm = input("🎚️ BPM (manual): ")
+        key = input("🎼 Key (manual): ")
+        return bpm, key
 
 
 def search_song_on_songbpm(driver, title, artist):
