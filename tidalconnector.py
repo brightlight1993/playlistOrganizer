@@ -4,6 +4,7 @@ import os
 import pickle
 import csv
 import re
+from pprint import pprint
 
 SESSION_FILE = "tidal_session.pkl"
 
@@ -56,17 +57,27 @@ def fetch_tidal_playlist(playlist_url):
     }
 
 def search_song_on_tidal(title, artist):
+    session = load_or_create_session()
     query = f"{title} {artist}"
     print(f"🔍 Searching: {query}")
-    results = session.search(query, "tracks")
-    if not results:
-        print("❌ No results found.")
-        #todo: let user search 
+
+    try:
+        results = session.search(query)
+        tracks = results.get("tracks", [])
+        if isinstance(tracks, list) and tracks:
+            best_match = tracks[0]
+            print(f"✅ Match: {best_match.name} by {', '.join([a.name for a in best_match.artists])}")
+            return best_match.id
+        else:
+            print("❌ No tracks found in results.")
+            return 0
+    except Exception as e:
+        print(f"⚠️ Error during TIDAL search: {e}")
         return 0
 
-    best_match = results[0]
-    track_id = best_match.id
-    
-    return track_id
+
+
+
+
 
 session = load_or_create_session()

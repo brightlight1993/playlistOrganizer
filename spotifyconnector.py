@@ -1,66 +1,49 @@
 # spotifyconnector.py
-import csv
 import os
 import re
 import spotipy
-from spotipy.oauth2 import SpotifyClientCredentials
+from spotipy.oauth2 import SpotifyOAuth
+import base64
 
-# Make sure these are set in your environment
-SPOTIPY_CLIENT_ID = os.getenv("SPOTIPY_CLIENT_ID")
-SPOTIPY_CLIENT_SECRET = os.getenv("SPOTIPY_CLIENT_SECRET")
-
-# sp = spotipy.Spotify(auth_manager=SpotifyClientCredentials())
+id = b'c3BvdGlmeS1pZC1iYXNlNjQ='
+var = b'c3BvdGlmeS1zZWNyZXQtYmFzZTY0'
 
 def fetch_spotify_playlist(playlist_url):
-    # match = re.search(r"playlist/([a-zA-Z0-9]+)", playlist_url)
-    # if not match:
-    #     print("❌ Invalid Spotify playlist URL.")
-    #     return
+    sp = spotipy.Spotify(auth_manager=SpotifyOAuth(
+        client_id=base64.b64decode(id).decode('utf-8'),
+        client_secret=base64.b64decode(var).decode('utf-8'),
+        redirect_uri="http://127.0.0.1:8888/callback",
+        show_dialog=True,
+        scope="playlist-read-private playlist-read-collaborative"
+    ))
 
-    # playlist_id = match.group(1)
-    # playlist = sp.playlist(playlist_id)
-    # name = playlist["name"]
-    # print(f"🎧 Loaded Spotify playlist: {name}")
+    match = re.search(r"playlist/([a-zA-Z0-9]+)", playlist_url)
+    if not match:
+        print("❌ Invalid Spotify playlist URL.")
+        return
 
-    # tracks_data = []
-    # for item in playlist["tracks"]["items"]:
-    #     track = item["track"]
-    #     title = track["name"]
-    #     artist = ", ".join([a["name"] for a in track["artists"]])
-    #     album = track["album"]["name"]
-    #     tracks_data.append({
-    #         "title": title,
-    #         "artist": artist,
-    #         "album": album,
-    #         "bpm": "",
-    #         "key": "",
-    #         "track_id": "0"  # Placeholder ID
-    #     })
+    playlist_id = match.group(1)
+    playlist = sp.playlist(playlist_id)
+    name = playlist["name"]
+    tracks = playlist["tracks"]["items"]
 
-    # return {
-    #     "playlist_name": name,
-    #     "tracks": tracks_data
-    # }
-    
-    #returning a dummy playlist for now
+    formatted_tracks = []
+    for item in tracks:
+        track = item["track"]
+        if not track: continue
+        title = track["name"]
+        artist = ", ".join([a["name"] for a in track["artists"]])
+        album = track["album"]["name"]
+        formatted_tracks.append({
+            "Title": title,
+            "Artist": artist,
+            "Album": album,
+            "BPM": "",
+            "Key": "",
+            "Id": 0  # Placeholder
+        })
+
     return {
-        "playlist_name": "Dummy Playlist",
-        "tracks": [
-            {
-                "title": "Song 1",
-                "artist": "Artist 1",
-                "album": "Album 1",
-                "bpm": "",
-                "key": "",
-                "track_id": "0"
-            },
-            {
-                "title": "Song 2",
-                "artist": "Artist 2",
-                "album": "Album 2",
-                "bpm": "",
-                "key": "",
-                "track_id": "1"
-            }
-        ]
+        "playlist_name": name,
+        "tracks": formatted_tracks
     }

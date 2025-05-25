@@ -17,12 +17,6 @@ from songbpmconnector import init_songbpm
 from songbpmconnector import close_songbpm
 from songbpmconnector import search_song_on_songbpm
 
-# --- CLI ARGUMENT HANDLING ---
-if len(sys.argv) < 2 or not re.search(r"[a-f0-9\-]{36}", sys.argv[1]):
-    print("❌ Please provide a valid TIDAL playlist link or ID as argument.")
-    print("Usage: python script.py https://tidal.com/browse/playlist/<playlist-id>")
-    sys.exit(1)
-
 # Extract playlist ID from argument
 playlist_input = sys.argv[1]
 service = ""
@@ -35,16 +29,8 @@ else:
     print("❌ Unsupported service. Please provide a TIDAL or Spotify playlist link.")
     sys.exit(1)
 
-match = re.search(r"([a-f0-9\-]{36})", playlist_input)
-TIDAL_PLAYLIST_ID = match.group(1)
-
-
 # Placeholder; will be updated after fetching playlist name
 OUTPUT_CSV = "tidal_playlist_export.csv"
-
-# Main Execution
-#session = load_or_create_session()
-#playlist = session.playlist(TIDAL_PLAYLIST_ID)
 
 # playlist json  
 # tracks_data.append({
@@ -111,7 +97,7 @@ with open(OUTPUT_CSV, mode="a" if file_exists else "w", newline='', encoding="ut
         print(f"Processing track: {title} by {artist} [{percent:.1f}%]")
         
         if 0 == track_id:
-            track_id = search_song_on_tidal( track["Title"], track["Artist"])
+            track_id = search_song_on_tidal( title, artist)
             if 0 == track_id:
                 print(f"❌ Could not find track ID for {track['Title']} by {track['Artist']}. Skipping...")
                 continue
