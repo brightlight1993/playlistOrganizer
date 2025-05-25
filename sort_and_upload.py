@@ -4,6 +4,7 @@ import os
 import pickle
 import tidalapi
 import re
+import shutil
 from difflib import SequenceMatcher
 from datetime import datetime
 
@@ -184,7 +185,11 @@ if confirm == 'y':
             new_playlist.add([track_id])
             added += 1
             percent = (added / total_tracks) * 100
-            print(f"✅ Added: {row['Title']} ({percent:.1f}%)")
+            # Get terminal width (default to 80 if not available)
+            width = shutil.get_terminal_size((80, 20)).columns -1
+            left = f"✅ Added: {row['Title']}"
+            right = f"{percent:.1f}%"
+            print(f"{left}{right.rjust(width - len(left))}")
         except Exception as e:
             print(f"❌ Failed to add {row['Title']}: {e}")
     print(f"🎧 Finished populating playlist: {playlist_name}")

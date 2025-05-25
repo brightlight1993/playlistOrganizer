@@ -6,6 +6,7 @@ import subprocess
 import time
 import random
 import re
+import shutil
 
 # import functions from tidalconnector.py
 from tidalconnector import load_or_create_session
@@ -120,7 +121,11 @@ while keep_running:
                 percent = ((idx - 1) / total_tracks) * 100
             else:
                 percent = 0
-            print(f"Processing track: {title} by {artist} [{percent:.1f}%]")
+            #print(f"Processing track: {title} by {artist} [{percent:.1f}%]")
+            width = shutil.get_terminal_size((80, 20)).columns
+            left = f"Processing track: {title} by {artist}"
+            right = f"{percent:.1f}%"
+            print(f"{left}{right.rjust(width - len(left))}")
             
             if 0 == track_id:
                 track_id = search_song_on_tidal( title, artist)
@@ -159,7 +164,10 @@ while keep_running:
         print("🔒 Closing SongBPM...")
         close_songbpm()  # Close SongBPM connection
 
-    print("All tracks processed and written to CSV. [100.0%]")
+    width = shutil.get_terminal_size((80, 20)).columns
+    left = "All tracks processed and written to CSV."
+    right = "100%"
+    print(f"{left}{right.rjust(width - len(left))}")
     print(f"CSV file successfully created: {OUTPUT_CSV}")
 
     # ask user if they want to upload the playlist to TIDAL
