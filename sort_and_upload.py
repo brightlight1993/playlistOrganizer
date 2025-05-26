@@ -97,6 +97,10 @@ if len(sys.argv) < 2:
     print("Usage: python sort_and_upload.py <csv_file>")
     sys.exit(1)
 
+no_sort = "--no-sort" in sys.argv
+if no_sort:
+    sys.argv.remove("--no-sort")
+
 input_csv = os.path.join(PLAYLISTS_DIR, sys.argv[1])
 base_name = os.path.splitext(os.path.basename(input_csv))[0]
 output_csv = os.path.join(PLAYLISTS_DIR, f"{base_name}_annotated.csv")
@@ -106,42 +110,46 @@ with open(input_csv, newline='', encoding='utf-8') as f:
     reader = list(csv.DictReader(f))
     fieldnames = reader[0].keys()
 
-    # Sort based on BPM and Camelot
-    sorted_rows = sorted(reader, key=lambda row: (
-        int(row["BPM"]) if row["BPM"].isdigit() else 0,
-        key_to_camelot(row["Key"]) or ""
-    ))
+    if no_sort:
+        sorted_rows = reader
+        annotated_rows = reader
+    else:
+        # Sort based on BPM and Camelot
+        sorted_rows = sorted(reader, key=lambda row: (
+            int(row["BPM"]) if row["BPM"].isdigit() else 0,
+            key_to_camelot(row["Key"]) or ""
+        ))
 
-    # Annotate with transition suggestions
-    annotated_rows = []
-    i = 0
-    while i < len(sorted_rows):
-        row = sorted_rows[i]
-        annotated_rows.append(row)
+        # Annotate with transition suggestions
+        annotated_rows = []
+        i = 0
+        while i < len(sorted_rows):
+            row = sorted_rows[i]
+            annotated_rows.append(row)
 
-        if i + 1 < len(sorted_rows):
-            k1 = key_to_camelot(sorted_rows[i]["Key"])
-            k2 = key_to_camelot(sorted_rows[i + 1]["Key"])
-            if k1 and k2 and k2 not in compatible_keys(k1):
-                options = compatible_keys(k1)
-                fallback = camelot_to_key.get(options[1], "?")
+            if i + 1 < len(sorted_rows):
+                k1 = key_to_camelot(sorted_rows[i]["Key"])
+                k2 = key_to_camelot(sorted_rows[i + 1]["Key"])
+                if k1 and k2 and k2 not in compatible_keys(k1):
+                    options = compatible_keys(k1)
+                    fallback = camelot_to_key.get(options[1], "?")
 
-                # Try swapping next 1-3 songs
-                fixed = False
-                for offset in range(2, min(5, len(sorted_rows) - i)):
-                    alt_row = sorted_rows[i + offset]
-                    alt_key = key_to_camelot(alt_row["Key"])
-                    if alt_key and alt_key in compatible_keys(k1):
-                        sorted_rows[i + 1], sorted_rows[i + offset] = sorted_rows[i + offset], sorted_rows[i + 1]
-                        fixed = True
-                        break
+                    # Try swapping next 1-3 songs
+                    fixed = False
+                    for offset in range(2, min(5, len(sorted_rows) - i)):
+                        alt_row = sorted_rows[i + offset]
+                        alt_key = key_to_camelot(alt_row["Key"])
+                        if alt_key and alt_key in compatible_keys(k1):
+                            sorted_rows[i + 1], sorted_rows[i + offset] = sorted_rows[i + offset], sorted_rows[i + 1]
+                            fixed = True
+                            break
 
-                if not fixed:
-                    annotated_rows.append({field: "" for field in fieldnames} | {
-                        "Title": f"***  Key mismatch: {sorted_rows[i]['Key']} → {sorted_rows[i+1]['Key']} – try transition via {options[1]} ({fallback})"
-                    })
+                    if not fixed:
+                        annotated_rows.append({field: "" for field in fieldnames} | {
+                            "Title": f"***  Key mismatch: {sorted_rows[i]['Key']} → {sorted_rows[i+1]['Key']} – try transition via {options[1]} ({fallback})"
+                        })
 
-        i += 1
+            i += 1
 
 # check if output CSV already exists and if is equal to the annotated rows
 if os.path.exists(output_csv):
