@@ -1,5 +1,6 @@
 # tidalconnector.py
 import tidalapi
+import browseropener
 import os
 import pickle
 import csv
@@ -20,7 +21,7 @@ def load_or_create_session():
         except Exception as e:
             print(f"⚠️ Could not reuse session: {e}")
     print("🔑 Logging into TIDAL...")
-    session.login_oauth_simple()
+    session.login_oauth_simple(fn_print=browseropener.print_and_open)  # prints the link and opens the browser
     with open(SESSION_FILE, "wb") as f:
         pickle.dump(session, f)
     print("✅ Session saved.")

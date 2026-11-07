@@ -2,6 +2,7 @@
 playlists/
 *.pkl
 local.secrets
+spotify_credentials.json
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
