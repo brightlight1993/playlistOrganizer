@@ -22,6 +22,9 @@ Creates a playlist from a CSV file (in the `playlists` folder or any path) in TI
   Note: `sort_and_upload.py` still expects the old `Track ID` column.
 - **Matching:** A track is accepted if the title similarity is at least `--min-score` (default 0.8) and the artist roughly matches.
   Tracks without an accepted match are listed and left out.
+- **Existing playlists:** If you already have a playlist with the name given by `-o` in TIDAL / Spotify, you are asked per service whether to overwrite it.
+  Overwriting replaces the tracks; the playlist and its link stay. Answering `n` leaves it unchanged. `-y` does not answer this question.
+  Only your own playlists are considered (names are compared ignoring case); if several have the name, only the first is overwritten.
 - **Logins:**
   - TIDAL: the first run opens the browser login, the session is saved in `tidal_session.pkl`.
   - Spotify: you need your own app at https://developer.spotify.com/dashboard (type Web API) with the Redirect URI

@@ -280,12 +280,32 @@ class SearchAborted(Exception):
     The message is shown to the user; the remaining services carry on."""
 
 
+@dataclass
+class ExistingPlaylist:
+    ref: object  # whatever the service needs to overwrite it (TIDAL playlist object / Spotify playlist ID)
+    url: str
+    tracks: Optional[int]  # number of tracks, if known
+
+
+def same_name(a: Optional[str], b: Optional[str]) -> bool:
+    """Playlist names are equal if they match ignoring case and surrounding spaces."""
+    return (a or "").strip().casefold() == (b or "").strip().casefold()
+
+
 class Service:
     def search(self, query: str) -> list[Candidate]:
         raise NotImplementedError
 
+    def find_playlists(self, name: str) -> list[ExistingPlaylist]:
+        """The user's own playlists with this name."""
+        raise NotImplementedError
+
     def create_playlist(self, name: str, description: str, ids: list[str]) -> str:
         """Creates the playlist, returns its URL."""
+        raise NotImplementedError
+
+    def overwrite_playlist(self, existing: ExistingPlaylist, ids: list[str]) -> str:
+        """Replaces the contents of an existing playlist (the playlist itself and its URL stay), returns its URL."""
         raise NotImplementedError
 
 
@@ -335,14 +355,39 @@ class TidalService(Service):
             for t in result.get("tracks", [])
         ]
 
-    def create_playlist(self, name: str, description: str, ids: list[str]) -> str:
-        playlist = self.session.user.create_playlist(name, description)
+    def find_playlists(self, name: str) -> list[ExistingPlaylist]:
+        user_playlist = self.tidalapi.playlist.UserPlaylist  # only playlists of the user can be changed
+        return [
+            ExistingPlaylist(p, f"https://tidal.com/playlist/{p.id}", getattr(p, "num_tracks", None))
+            for p in self.session.user.playlists()
+            if isinstance(p, user_playlist) and same_name(p.name, name)
+        ]
+
+    @staticmethod
+    def _add_tracks(playlist, ids: list[str]) -> None:
         added = 0
         for i in range(0, len(ids), 100):  # TIDAL adds at most 100 items per request
             added += len(playlist.add(ids[i : i + 100]))
         if added < len(ids):
-            print(f"⚠️ TIDAL skipped {len(ids) - added} track(s) (unavailable or unknown ID).")
+            print(f"⚠️ TIDAL skipped {len(ids) - added} track(s) (unavailable, unknown ID or duplicate).")
+
+    def create_playlist(self, name: str, description: str, ids: list[str]) -> str:
+        playlist = self.session.user.create_playlist(name, description)
+        self._add_tracks(playlist, ids)
         return f"https://tidal.com/playlist/{playlist.id}"
+
+    def overwrite_playlist(self, existing: ExistingPlaylist, ids: list[str]) -> str:
+        playlist = existing.ref
+        if not playlist.clear():
+            raise RuntimeError(f"could not empty the existing playlist (it may be partly emptied now): {existing.url}")
+        try:
+            self._add_tracks(playlist, ids)
+        except Exception as exc:  # the old tracks are already gone
+            raise RuntimeError(
+                f"the existing playlist was emptied, but adding the new tracks failed: {exc}\n"
+                f"   Run again to fill it: {existing.url}"
+            ) from exc
+        return existing.url
 
 
 class SpotifyService(Service):
@@ -434,20 +479,58 @@ class SpotifyService(Service):
         # POST /me/playlists creates the playlist for the logged-in user.
         playlist = self.sp.current_user_playlist_create(name, public=False, description=description)
         url = (playlist.get("external_urls") or {}).get("spotify") or f"https://open.spotify.com/playlist/{playlist['id']}"
-        added = 0
+        self._write_items(playlist["id"], ids, url, replace=False)
+        return url
+
+    def _write_items(self, playlist_id: str, ids: list[str], url: str, replace: bool) -> None:
+        """Writes the tracks in blocks of 100 (Spotify's maximum). With replace=True the first block replaces
+        the previous contents of the playlist."""
+        path = f"playlists/{playlist_id}/items"
+        written = 0
         try:
-            for i in range(0, len(ids), 100):  # Spotify adds at most 100 items per request
+            for i in range(0, len(ids), 100):
                 uris = [f"spotify:track:{track_id}" for track_id in ids[i : i + 100]]
-                # body as documented for POST /playlists/{id}/items: {"uris": [...]}
-                self.sp._post(f"playlists/{playlist['id']}/items", payload={"uris": uris})
-                added += len(uris)
+                # body as documented: {"uris": [...]}; PUT replaces the contents, POST appends
+                if replace and i == 0:
+                    self.sp._put(path, payload={"uris": uris})
+                else:
+                    self.sp._post(path, payload={"uris": uris})
+                written += len(uris)
         except Exception as exc:
+            if replace and written == 0:
+                raise RuntimeError(f"the existing playlist was not changed: {exc}") from exc
+            if replace:
+                raise RuntimeError(
+                    f"the existing playlist is only partly overwritten - writing failed after {written} of {len(ids)}: {exc}\n"
+                    f"   Run again to retry: {url}"
+                ) from exc
             # the (partly filled) playlist exists now - say so, otherwise a second run would create a duplicate
             raise RuntimeError(
-                f"it exists but is incomplete - adding the tracks failed after {added} of {len(ids)}: {exc}\n"
+                f"it exists but is incomplete - adding the tracks failed after {written} of {len(ids)}: {exc}\n"
                 f"   Delete the incomplete playlist in Spotify before running again: {url}"
             ) from exc
-        return url
+
+    def find_playlists(self, name: str) -> list[ExistingPlaylist]:
+        me = self.sp.current_user().get("id")
+        found: list[ExistingPlaylist] = []
+        offset = 0
+        while True:
+            page = self.sp.current_user_playlists(limit=50, offset=offset)
+            for pl in page.get("items") or []:
+                owner = ((pl or {}).get("owner") or {}).get("id")
+                if not pl or (owner and me and owner != me) or not same_name(pl.get("name"), name):
+                    continue  # followed playlists of other users cannot be overwritten
+                counts = pl.get("items") if isinstance(pl.get("items"), dict) else pl.get("tracks")  # renamed in 2026
+                total = counts.get("total") if isinstance(counts, dict) else None
+                found.append(ExistingPlaylist(pl["id"], (pl.get("external_urls") or {}).get("spotify")
+                                              or f"https://open.spotify.com/playlist/{pl['id']}", total))
+            if not page.get("next"):
+                return found
+            offset += 50
+
+    def overwrite_playlist(self, existing: ExistingPlaylist, ids: list[str]) -> str:
+        self._write_items(str(existing.ref), ids, existing.url, replace=True)
+        return existing.url
 
 
 def lookup(service: Service, title: str, artist: str, duration: Optional[float], min_score: float):
@@ -562,11 +645,11 @@ def collect_ids(target: Target, tracks: list[Track]) -> tuple[list[str], list[Tr
     return ids, missing
 
 
-def confirm(question: str) -> bool:
+def confirm(question: str, eof_hint: str = "use --yes to skip the question.") -> bool:
     try:
         return input(f"{question} (y/n): ").strip().lower() in ("y", "yes", "j", "ja")
     except EOFError:
-        print("\nℹ️ No interactive input available - use --yes to skip the question.")
+        print(f"\nℹ️ No interactive input available - {eof_hint}")
         return False
 
 
@@ -605,6 +688,11 @@ def build_parser() -> argparse.ArgumentParser:
             "                   treated as 'Tidal ID', a 'Spotify ID' column is added and the result is saved as\n"
             "                   <name>_converted.csv. The original file is not modified.\n"
             "  Found IDs        Are written back into the CSV (in place, or into --csv-output).\n"
+            "\n"
+            "Existing playlists:\n"
+            "  If you already have a playlist with the name given by -o in TIDAL / Spotify, you are asked\n"
+            "  whether to overwrite it (per service; -y does not answer this question). Overwriting replaces\n"
+            "  the tracks, the playlist and its link stay. Answering n leaves it unchanged.\n"
             "\n"
             "Logins (saved next to the script, not part of git):\n"
             "  TIDAL            The first run shows a login link; the login is saved in tidal_session.pkl.\n"
@@ -648,7 +736,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"minimum title similarity to accept a search result (default: {DEFAULT_MIN_SCORE}); "
         f"the artist must match at least {MIN_ARTIST_SCORE}",
     )
-    parser.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation before creating the playlist(s)")
+    parser.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation before creating the playlist(s); an existing playlist is still only overwritten after asking")
     parser.add_argument("--reset-tidal", action="store_true", help="forget the saved TIDAL login; the next TIDAL use asks to log in again")
     parser.add_argument(
         "--reset-spotify",
@@ -815,7 +903,22 @@ def main(argv: Optional[list[str]] = None) -> int:
     for target in to_create:
         ids = collected[target.label][0]
         try:
-            url = target.get().create_playlist(name, description, ids)
+            service = target.get()
+            existing = service.find_playlists(name)
+            if existing:
+                first = existing[0]
+                known = f"{first.tracks} track(s), " if first.tracks is not None else ""
+                print(f"⚠️ {target.label}: a playlist named '{name}' already exists ({known}{first.url}).")
+                if len(existing) > 1:
+                    print(f"   There are {len(existing)} playlists with this name - only the first one would be overwritten.")
+                # -y does not answer this one: overwriting destroys the old contents
+                if not confirm(f"🔁 Overwrite it with the {len(ids)} track(s) of the CSV?", eof_hint="nothing was overwritten."):
+                    print(f"ℹ️ {target.label}: playlist left unchanged.")
+                    continue
+                url = service.overwrite_playlist(first, ids)
+                print(f"🎧 {target.label}: playlist '{name}' overwritten with {len(ids)} track(s): {url}")
+                continue
+            url = service.create_playlist(name, description, ids)
             print(f"🎧 {target.label}: playlist '{name}' created with {len(ids)} track(s): {url}")
         except SearchAborted as exc:  # setup of the service failed (message is already complete)
             print(exc)
