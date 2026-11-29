@@ -43,6 +43,9 @@ DURATION_KEYS = ("duration", "dauer", "length", "laenge", "länge")
 SEARCH_LIMIT = 10  # candidates requested per search
 MIN_ARTIST_SCORE = 0.5  # the artist must at least roughly match
 DEFAULT_MIN_SCORE = 0.8  # default for --min-score (title similarity)
+DUPLICATE_TITLE_SCORE = 0.6  # two rows with the same ID but less similar titles are reported as suspicious
+# error values pasted from a spreadsheet (German and English Excel): such rows are no tracks
+SPREADSHEET_ERROR = re.compile(r"^#(N/A|NV|REF!?|BEZUG!?|NAME\??|VALUE!?|WERT!?|DIV/0!?|NULL!?|NUM!?|ZAHL!?)$", re.IGNORECASE)
 MAX_CONSECUTIVE_ERRORS = 5  # abort the search phase after that many failed searches in a row
 MAX_RATE_LIMIT_WAIT = 60  # seconds; if Spotify asks for a longer pause the search fails instead of hanging
 ARTIST_SPLIT = re.compile(
@@ -296,6 +299,10 @@ class Service:
     def search(self, query: str) -> list[Candidate]:
         raise NotImplementedError
 
+    def get_track(self, track_id: str) -> Optional[Candidate]:
+        """The track with this ID, or None if the ID does not exist."""
+        raise NotImplementedError
+
     def find_playlists(self, name: str) -> list[ExistingPlaylist]:
         """The user's own playlists with this name."""
         raise NotImplementedError
@@ -334,26 +341,36 @@ class TidalService(Service):
         print("✅ Session saved.")
         return session
 
-    def search(self, query: str) -> list[Candidate]:
+    def _retry(self, request):
+        """Runs a request, waiting and retrying (twice) when TIDAL's rate limit is hit."""
         for attempt in range(3):
             try:
-                result = self.session.search(query, models=[self.tidalapi.media.Track], limit=SEARCH_LIMIT)
-                break
+                return request()
             except self.tidalapi.exceptions.TooManyRequests:
                 if attempt == 2:
                     raise
                 print("⏳ TIDAL rate limit hit, waiting 10 seconds...")
                 time.sleep(10)
-        return [
-            Candidate(
-                id=str(t.id),
-                title=t.name,
-                full_title=getattr(t, "full_name", None) or t.name,
-                artists=[a.name for a in t.artists],
-                duration=t.duration,
-            )
-            for t in result.get("tracks", [])
-        ]
+
+    @staticmethod
+    def _candidate(t) -> Candidate:
+        return Candidate(
+            id=str(t.id),
+            title=t.name,
+            full_title=getattr(t, "full_name", None) or t.name,
+            artists=[a.name for a in t.artists],
+            duration=t.duration,
+        )
+
+    def search(self, query: str) -> list[Candidate]:
+        result = self._retry(lambda: self.session.search(query, models=[self.tidalapi.media.Track], limit=SEARCH_LIMIT))
+        return [self._candidate(t) for t in result.get("tracks", [])]
+
+    def get_track(self, track_id: str) -> Optional[Candidate]:
+        try:
+            return self._candidate(self._retry(lambda: self.session.track(int(track_id))))
+        except self.tidalapi.exceptions.ObjectNotFound:
+            return None
 
     def find_playlists(self, name: str) -> list[ExistingPlaylist]:
         user_playlist = self.tidalapi.playlist.UserPlaylist  # only playlists of the user can be changed
@@ -439,11 +456,11 @@ class SpotifyService(Service):
         auth.get_access_token(as_dict=False)
         print("✅ Spotify login OK.")
 
-    def search(self, query: str) -> list[Candidate]:
+    def _call(self, request):
+        """Runs a Spotify request. Access problems abort the service, rate limits are waited out (bounded)."""
         for attempt in range(3):
             try:
-                items = self.sp.search(q=query, type="track", limit=SEARCH_LIMIT)["tracks"]["items"]
-                break
+                return request()
             except self.spotipy.SpotifyException as exc:
                 if exc.http_status in (401, 403):  # login/permission/app restriction: retrying cannot help
                     detail = str(exc.msg).split("\n", 1)[-1].strip()  # msg is "<url>:\n <Spotify's text>"
@@ -462,17 +479,29 @@ class SpotifyService(Service):
                     raise RuntimeError(f"Spotify rate limit - Spotify asks to wait {wait} seconds") from exc
                 print(f"⏳ Spotify rate limit hit, waiting {wait} seconds...")
                 time.sleep(wait)
-        return [
-            Candidate(
-                id=i["id"],
-                title=i["name"],
-                full_title=i["name"],
-                artists=[a["name"] for a in i["artists"]],
-                duration=i["duration_ms"] / 1000,
-            )
-            for i in items
-            if i
-        ]
+
+    @staticmethod
+    def _candidate(i) -> Candidate:
+        return Candidate(
+            id=i["id"],
+            title=i["name"],
+            full_title=i["name"],
+            artists=[a["name"] for a in i["artists"]],
+            duration=i["duration_ms"] / 1000,
+        )
+
+    def search(self, query: str) -> list[Candidate]:
+        items = self._call(lambda: self.sp.search(q=query, type="track", limit=SEARCH_LIMIT))["tracks"]["items"]
+        return [self._candidate(i) for i in items if i]
+
+    def get_track(self, track_id: str) -> Optional[Candidate]:
+        try:
+            item = self._call(lambda: self.sp.track(track_id))
+        except self.spotipy.SpotifyException as exc:
+            if exc.http_status in (400, 404):  # unknown / malformed ID
+                return None
+            raise
+        return self._candidate(item) if item else None
 
     def create_playlist(self, name: str, description: str, ids: list[str]) -> str:
         # Since Feb 2026 Spotify has removed POST /users/{id}/playlists (answers 403 for Development Mode apps);
@@ -598,6 +627,50 @@ def prepare_ids(target: Target, tracks: list[Track]) -> None:
             t.row[target.id_idx] = normalized
 
 
+def verify_ids(target: Target, tracks: list[Track], min_score: float) -> None:
+    """Check the IDs already in the CSV against title/artist (IDs from a spreadsheet are sometimes shifted or wrong).
+    Offers to forget the IDs that belong to other tracks, so that they are searched again."""
+    todo = [t for t in tracks if t.row[target.id_idx].strip() and t.title]
+    if not todo:
+        return
+    service = target.get()
+    print(f"\n🔎 Checking {len(todo)} {target.label} ID(s) already in the CSV against title/artist...")
+    wrong: list[Track] = []
+    failures = 0
+    for t in todo:
+        track_id = t.row[target.id_idx].strip()
+        try:
+            cand = service.get_track(track_id)
+            failures = 0
+        except SearchAborted:
+            raise
+        except Exception as exc:
+            failures += 1
+            print(f"⚠️ Row {t.number} ({t.label}): could not check {target.label} ID {track_id}: {exc}")
+            if failures >= MAX_CONSECUTIVE_ERRORS:
+                raise SearchAborted(f"❌ {target.label}: {failures} checks failed in a row.")
+            continue
+        if cand is None:
+            print(f"❌ Row {t.number} ({t.label}): {target.label} ID {track_id} does not exist.")
+            wrong.append(t)
+            continue
+        t_score, a_score = title_score(t.title, cand), artist_score(t.artist, cand.artists)
+        if t_score < min_score or a_score < MIN_ARTIST_SCORE:
+            found = f"{cand.full_title} – {', '.join(cand.artists)}"
+            print(f"❌ Row {t.number} ({t.label}): {target.label} ID {track_id} is '{found}' (title {t_score:.2f}, artist {a_score:.2f})")
+            wrong.append(t)
+    if not wrong:
+        print(f"✅ The {target.label} IDs match the tracks.")
+        return
+    print(f"⚠️ {len(wrong)} of {len(todo)} {target.label} ID(s) do not belong to the track in the CSV.")
+    # not answered by -y: it would replace IDs somebody may have chosen on purpose
+    if confirm("🔁 Forget these IDs and search the tracks again?", eof_hint="the IDs were left as they are."):
+        for t in wrong:
+            t.row[target.id_idx] = ""
+    else:
+        print(f"ℹ️ IDs kept - the {target.label} playlist will contain what these IDs stand for.")
+
+
 def search_missing(target: Target, tracks: list[Track], min_score: float) -> None:
     """Fill the empty ID cells of one service by searching (modifies the rows in place)."""
     todo = [t for t in tracks if not t.row[target.id_idx].strip() and t.title]
@@ -632,15 +705,23 @@ def search_missing(target: Target, tracks: list[Track], min_score: float) -> Non
 
 def collect_ids(target: Target, tracks: list[Track]) -> tuple[list[str], list[Track]]:
     """Returns (unique valid IDs in CSV order, tracks without a usable ID)."""
-    ids, missing, seen = [], [], set()
+    ids, missing, seen = [], [], {}
     for t in tracks:
         track_id = target.normalize(t.row[target.id_idx])
         if not track_id:
             missing.append(t)
         elif track_id in seen:
-            print(f"ℹ️ Row {t.number} ({t.label}): duplicate {target.label} ID {track_id} – only added once.")
+            first = seen[track_id]
+            twin = Candidate("", first.title, first.title, [first.artist], None)
+            if first.title and t.title and title_score(t.title, twin) < DUPLICATE_TITLE_SCORE:
+                print(
+                    f"⚠️ Rows {first.number} ({first.label}) and {t.number} ({t.label}) have the same {target.label} ID "
+                    f"{track_id} but look like different tracks - one of the two IDs is probably wrong."
+                )
+            else:
+                print(f"ℹ️ Row {t.number} ({t.label}): duplicate {target.label} ID {track_id} – only added once.")
         else:
-            seen.add(track_id)
+            seen[track_id] = t
             ids.append(track_id)
     return ids, missing
 
@@ -688,6 +769,9 @@ def build_parser() -> argparse.ArgumentParser:
             "                   treated as 'Tidal ID', a 'Spotify ID' column is added and the result is saved as\n"
             "                   <name>_converted.csv. The original file is not modified.\n"
             "  Found IDs        Are written back into the CSV (in place, or into --csv-output).\n"
+            "  Existing IDs     Are looked up and compared with title/artist (skip with --no-verify-ids). IDs of other\n"
+            "                   tracks are listed; you are asked whether to forget and search them again (-y does not answer).\n"
+            "  Error rows       Rows with a spreadsheet error value (#NV, #N/A, #REF! ...) as title/artist are skipped.\n"
             "\n"
             "Existing playlists:\n"
             "  If you already have a playlist with the name given by -o in TIDAL / Spotify, you are asked\n"
@@ -735,6 +819,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="0-1",
         help=f"minimum title similarity to accept a search result (default: {DEFAULT_MIN_SCORE}); "
         f"the artist must match at least {MIN_ARTIST_SCORE}",
+    )
+    parser.add_argument(
+        "--no-verify-ids",
+        dest="verify_ids",
+        action="store_false",
+        help="do not check the IDs already in the CSV against title/artist (faster; by default every ID is looked up)",
     )
     parser.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation before creating the playlist(s); an existing playlist is still only overwritten after asking")
     parser.add_argument("--reset-tidal", action="store_true", help="forget the saved TIDAL login; the next TIDAL use asks to log in again")
@@ -841,6 +931,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not title and not has_id:
             continue
         artist = row[artist_idx].strip() if artist_idx is not None else ""
+        error_cell = next((c for c in (title, artist) if SPREADSHEET_ERROR.match(c)), None)
+        if error_cell:
+            print(f"⚠️ Row {number}: '{error_cell}' is a spreadsheet error value, not a track - row skipped.")
+            continue
         duration = parse_duration(row[duration_idx]) if duration_idx is not None else None
         tracks.append(Track(number, row, title, artist, duration))
     if not tracks:
@@ -854,6 +948,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         for target in list(targets):
             prepare_ids(target, tracks)
             try:
+                if args.verify_ids:
+                    verify_ids(target, tracks, args.min_score)
                 search_missing(target, tracks, args.min_score)
             except SearchAborted as exc:
                 # one unusable service (e.g. optional Spotify) must not stop the others

@@ -17,6 +17,10 @@ Creates a playlist from a CSV file (in the `playlists` folder or any path) in TI
   All other columns are kept untouched and ignored.
 - **IDs:** Empty `Tidal ID` / `Spotify ID` cells are filled by searching the service. The IDs found are written back into the CSV,
   so every track is searched only once. Use `--search-only` to just look up the IDs and review the CSV before creating anything.
+- **Existing IDs are checked:** IDs already in the CSV are looked up and compared with title/artist (IDs from a spreadsheet are sometimes shifted or wrong).
+  IDs that belong to other tracks are listed, and you are asked whether to forget them and search the tracks again (`-y` does not answer this).
+  `--no-verify-ids` skips the check (faster). If two rows have the same ID but different titles, a warning is shown.
+- **Error rows:** Rows with a spreadsheet error value (`#NV`, `#N/A`, `#REF!` ...) as title or artist are skipped.
 - **Old CSVs:** If a CSV has no `Tidal ID` / `Spotify ID` columns, its old `Track ID` column is treated as `Tidal ID`
   and the result is saved as `<name>_converted.csv` (the original is not modified).
   Note: `sort_and_upload.py` still expects the old `Track ID` column.
