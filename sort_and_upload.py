@@ -111,6 +111,7 @@ with open(input_csv, newline='', encoding='utf-8') as f:
     fieldnames = reader[0].keys()
 
     if no_sort:
+        print("ℹ️ Skipping sorting, using original order.")
         sorted_rows = reader
         annotated_rows = reader
     else:
@@ -168,7 +169,7 @@ with open(output_csv, mode='w', newline='', encoding='utf-8') as f:
 print(f"✅ Annotated CSV created: {output_csv}")
 
 # Optional upload to TIDAL
-confirm = input("🔁 Create new sorted TIDAL playlist with this CSV? (y/n): ").strip().lower()
+confirm = input("🔁 Create new TIDAL playlist with this CSV? (y/n): ").strip().lower()
 
 session = load_or_create_session()
 
